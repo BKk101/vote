@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>투표</title>
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <div id="banner" class="banner" role="status" hidden></div>
+
+  <main class="wrap">
+    <header class="page-head">
+      <h1 id="poll-title" class="page-title">투표</h1>
+      <p id="poll-sub" class="page-sub">불러오는 중…</p>
+    </header>
+
+    <!-- 로딩 -->
+    <section id="state-loading" class="card card-empty">
+      <p class="empty-title">불러오는 중…</p>
+    </section>
+
+    <!-- 항목 미설정 -->
+    <section id="state-empty" class="card card-empty" hidden>
+      <p class="empty-title">투표가 아직 준비되지 않았습니다</p>
+      <p class="empty-desc">관리자가 항목을 등록하면 이 화면에 바로 나타납니다.</p>
+    </section>
+
+    <!-- 투표 -->
+    <section id="state-poll" hidden>
+      <ul id="options" class="option-list"></ul>
+
+      <p id="private-note" class="note" hidden>
+        결과는 아직 공개되지 않았습니다.
+      </p>
+
+      <section id="results" class="card" hidden aria-live="polite">
+        <h2 class="card-title">현재 결과</h2>
+        <ul id="result-list" class="result-list"></ul>
+        <p class="total">총 <strong id="total">0</strong>표</p>
+      </section>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./js/vote.js"></script>
+</body>
+</html>
