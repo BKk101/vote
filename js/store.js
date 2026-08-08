@@ -4,6 +4,7 @@
 // 문서 구조 (firestore.rules와 짝을 이룬다)
 //   polls/current                  설정 — 관리자만 쓰기
 //   polls/current/counts/{id}      항목별 카운터 { n } — 누구나 +1만
+//   system/adminCheck              관리자 확인용 — 실제 문서는 없다(규칙만 존재)
 //
 // 카운터를 항목별 문서로 쪼갠 이유: 보안 규칙이 "n이 정확히 1 늘었는가"를 검증하려면
 // 값 하나짜리 문서여야 한다. 맵 안의 키가 얼마나 바뀌었는지는 규칙에서 알 수 없다
@@ -44,6 +45,7 @@ let db = null;
 let auth = null;
 let pollRef = null;
 let countsCol = null;
+let adminCheckRef = null;
 
 if (isConfigured) {
   const app = initializeApp(firebaseConfig);
@@ -51,6 +53,7 @@ if (isConfigured) {
   auth = getAuth(app);
   pollRef = doc(db, "polls", "current");
   countsCol = collection(pollRef, "counts");
+  adminCheckRef = doc(db, "system", "adminCheck");
 }
 
 function requireInit() {
@@ -86,6 +89,31 @@ export async function signInAdmin() {
 export async function signOutAdmin() {
   requireInit();
   await signOut(auth);
+}
+
+/**
+ * 로그인한 계정이 관리자인지 서버에 물어본다.
+ *
+ * 관리자 UID는 보안 규칙에만 있다(클라이언트에 두면 두 곳이 어긋난다).
+ * 그래서 관리자만 읽을 수 있는 경로를 한 번 읽어보고 결과로 판단한다.
+ * `system/adminCheck` 문서는 실제로 없어도 된다 — 없는 문서를 읽어도 규칙은
+ * 평가되므로, 관리자면 "존재하지 않는 문서" 스냅샷이, 아니면 오류가 돌아온다.
+ *
+ * 네트워크 오류처럼 판정이 불가능한 경우는 "관리자 아님"으로 넘기지 않고
+ * 그대로 던진다. 호출한 쪽이 "권한 없음"과 "확인 실패"를 구분해서 안내한다.
+ * @returns {Promise<boolean>}
+ */
+export async function checkAdmin() {
+  requireInit();
+  if (!auth.currentUser) return false;
+
+  try {
+    await getDoc(adminCheckRef);
+    return true;
+  } catch (err) {
+    if (err?.code === "permission-denied") return false;
+    throw err;
+  }
 }
 
 /* ---------- 항목 id ---------- */
