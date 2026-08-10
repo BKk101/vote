@@ -1,7 +1,12 @@
 // 관리자 페이지 로직
 //
-// Firestore 읽기 자체는 로그인 없이도 되지만(개발자도구로는 여전히 조회 가능),
-// 화면에는 로그인 전 집계·편집·초기화 UI를 전부 감춘다. 쓰기는 보안 규칙이 막는다.
+// 집계·편집·초기화 UI는 "관리자로 확인된" 뒤에만 화면에 나온다.
+// 관리자 여부는 서버에 물어본다(store.checkAdmin) — 관리자 UID는 보안 규칙에만
+// 있으므로 클라이언트가 임의로 판단하지 않는다. 로그인만 한 다른 계정은
+// 내용을 보지 못하고, 확인되기 전에는 구독조차 시작하지 않는다.
+//
+// 다만 Firestore 자체는 여전히 읽기 공개다(투표 페이지가 로그인 없이 읽어야 하므로).
+// 개발자도구로 직접 조회하는 것까지는 막지 못한다. 쓰기는 보안 규칙이 막는다.
 
 import {
   isConfigured,
@@ -13,6 +18,7 @@ import {
   makeOptionId,
   totalVotes,
   onAdminChange,
+  checkAdmin,
   signInAdmin,
   signOutAdmin,
   describeError,
@@ -111,24 +117,64 @@ async function run(button, action, okMessage) {
 
 /* ---------- 로그인 ---------- */
 
-function setSignedOutUI(message, hint) {
+/** 관리자 전용 영역(집계·편집·초기화)의 표시 여부 */
+function showAdminSections(visible) {
+  el.adminOnly.forEach((node) => { node.hidden = !visible; });
+}
+
+function setAuthMessage(message, hint, tone = "") {
   el.authState.textContent = message;
+  el.authState.className = `auth-state ${tone}`.trim();
   el.authHint.textContent = hint ?? "";
   el.authHint.hidden = !hint;
+}
+
+function whoIs(user) {
+  return user.displayName || user.email || "이 계정";
+}
+
+function setSignedOutUI(message, hint) {
+  setAuthMessage(message, hint);
   el.signIn.hidden = !isConfigured;
   el.signOut.hidden = true;
   el.uidBox.hidden = true;
-  el.adminOnly.forEach((node) => { node.hidden = true; });
+  showAdminSections(false);
 }
 
-function setSignedInUI(user) {
-  el.authState.textContent = `${user.displayName || user.email || "관리자"} 로그인됨`;
-  el.authHint.hidden = true;
+/** 로그인은 됐다 — 관리자 여부에 따라 본문만 갈린다. UID는 항상 보여준다(규칙 설정용). */
+function setSignedInUI(user, { message, hint, tone = "", admin = false }) {
+  setAuthMessage(message, hint, tone);
   el.signIn.hidden = true;
   el.signOut.hidden = false;
   el.uidValue.textContent = user.uid;
   el.uidBox.hidden = false;
-  el.adminOnly.forEach((node) => { node.hidden = false; });
+  showAdminSections(admin);
+}
+
+function setCheckingUI(user) {
+  setSignedInUI(user, { message: `${whoIs(user)} · 관리자 권한 확인 중…` });
+}
+
+function setAdminUI(user) {
+  setSignedInUI(user, { message: `${whoIs(user)} 로그인됨`, admin: true });
+}
+
+function setDeniedUI(user) {
+  setSignedInUI(user, {
+    message: "관리자 계정이 아닙니다.",
+    hint:
+      `${whoIs(user)}(으)로 로그인했지만 이 계정은 투표 내용을 볼 수 없습니다. ` +
+      "관리자 UID로 로그인했는데도 이 화면이라면, firestore.rules를 최신 내용으로 게시했는지 확인하세요.",
+    tone: "deny",
+  });
+}
+
+function setCheckFailedUI(user, err) {
+  setSignedInUI(user, {
+    message: "관리자 권한을 확인하지 못했습니다.",
+    hint: `${describeError(err)} 새로고침해 주세요.`,
+    tone: "deny",
+  });
 }
 
 el.signIn.addEventListener("click", () => run(el.signIn, signInAdmin));
@@ -367,30 +413,14 @@ function renderPublicState(poll) {
   el.togglePublic.textContent = poll.resultsPublic ? "결과 비공개로 전환" : "결과 공개하기";
 }
 
-/* ---------- 시작 ---------- */
+/* ---------- 구독 (관리자 확인 후에만) ---------- */
 
-renderEditor();
-renderResults({ options: [], counts: {} });
+let unsubscribePoll = null;
 
-if (!isConfigured) {
-  showBanner("Firebase 설정이 필요합니다 — js/firebase-config.js");
-  setSignedOutUI("Firebase 설정 전입니다.", "js/firebase-config.js를 채운 뒤 새로고침하세요.");
-} else {
-  setSignedOutUI("로그인 상태 확인 중…");
+function startSubscription() {
+  if (unsubscribePoll) return;
 
-  onAdminChange((user) => {
-    if (user) {
-      setSignedInUI(user);
-      if (remote && !dirty) loadDraftFromRemote();
-    } else {
-      setSignedOutUI(
-        "관리자 로그인이 필요합니다.",
-        "로그인해야 실시간 집계·편집·초기화를 볼 수 있습니다.",
-      );
-    }
-  });
-
-  subscribe(
+  unsubscribePoll = subscribe(
     (poll) => {
       hideBanner();
       remote = poll;
@@ -409,6 +439,75 @@ if (!isConfigured) {
       showBanner(describeError(err));
     },
   );
+}
+
+/** 구독을 끊고 화면에 남은 내용을 지운다 — 관리자가 아닌 상태로 넘어갈 때. */
+function stopSubscription() {
+  unsubscribePoll?.();
+  unsubscribePoll = null;
+
+  remote = null;
+  draft = { title: "", options: [] };
+  dirty = false;
+
+  el.titleInput.value = "";
+  el.reload.hidden = true;
+  setSaveState("");
+  renderEditor();
+  renderResults({ options: [], counts: {} });
+  renderPublicState({ resultsPublic: false });
+}
+
+/* ---------- 시작 ---------- */
+
+renderEditor();
+renderResults({ options: [], counts: {} });
+
+if (!isConfigured) {
+  showBanner("Firebase 설정이 필요합니다 — js/firebase-config.js");
+  setSignedOutUI("Firebase 설정 전입니다.", "js/firebase-config.js를 채운 뒤 새로고침하세요.");
+} else {
+  setSignedOutUI("로그인 상태 확인 중…");
+
+  // 로그인 상태가 연달아 바뀌면 늦게 끝난 권한 확인이 최신 상태를 덮어쓸 수 있다.
+  // 확인을 시작한 시점의 번호를 들고 있다가, 그 사이 상태가 바뀌었으면 결과를 버린다.
+  let authRun = 0;
+
+  onAdminChange(async (user) => {
+    const run = ++authRun;
+
+    if (!user) {
+      stopSubscription();
+      setSignedOutUI(
+        "관리자 로그인이 필요합니다.",
+        "관리자 계정으로 로그인해야 실시간 집계·편집·초기화가 보입니다.",
+      );
+      return;
+    }
+
+    setCheckingUI(user);
+
+    let allowed = false;
+    try {
+      allowed = await checkAdmin();
+    } catch (err) {
+      if (run !== authRun) return;
+      console.error(err);
+      stopSubscription();
+      setCheckFailedUI(user, err);
+      return;
+    }
+
+    if (run !== authRun) return;
+
+    if (allowed) {
+      setAdminUI(user);
+      startSubscription();
+    } else {
+      stopSubscription();
+      setDeniedUI(user);
+    }
+  });
 
   window.addEventListener("beforeunload", (event) => {
     if (!dirty) return;

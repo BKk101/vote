@@ -410,6 +410,8 @@ body {
   font-weight: 600;
 }
 
+.auth-state.deny { color: var(--danger); }
+
 .auth-info .hint { margin-top: 4px; }
 
 .uid-box {
